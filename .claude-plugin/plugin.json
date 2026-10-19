@@ -1,0 +1,6 @@
+{
+  "name": "secret-mask",
+  "version": "0.1.0",
+  "description": "Masks secret values in tool results before the model reads them.",
+  "author": { "name": "Evaldo Klock" }
+}

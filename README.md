@@ -29,6 +29,19 @@ Measured on Claude Code 2.1.300, in [docs/research/2026-10-19-updated-tool-outpu
 | Other PostToolUse hooks | Yes |
 | What you type in a prompt | Yes; a hook cannot rewrite a prompt |
 
+## Install and test
+
+Load from a local path: `claude --plugin-dir /path/to/claude-secret-mask`.
+
+Needs Node 22.18 or newer (`.nvmrc` pins 24); the sources run directly, with no build.
+
+```
+npm install
+npm test            # node --test
+npm run typecheck   # tsc --noEmit
+bash scripts/smoke.sh   # real Claude Code run
+```
+
 ## Status
 
 Under development; not published.
