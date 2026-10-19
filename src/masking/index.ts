@@ -1,6 +1,16 @@
-import { maskEnvFileRead } from "./env-file.ts";
+import {
+  mapGrepRows,
+  maskEnvFileGrep,
+  maskEnvFileRead,
+  MASK_TEXT,
+  WITHHELD_TEXT,
+} from "./env-file.ts";
+import { maskSecretAssignments } from "./secret-assignments.ts";
+import { isRecord, mapStrings } from "./strings.ts";
+import type { MappedStrings } from "./strings.ts";
+import { maskTokenShapes } from "./token-shapes.ts";
 
-export { isEnvFile, maskEnvFileText, MASK_TEXT, WITHHELD_TEXT } from "./env-file.ts";
+export { isEnvFile, maskEnvFileGrep, maskEnvFileText, MASK_TEXT, WITHHELD_TEXT } from "./env-file.ts";
 export type { MaskedText } from "./env-file.ts";
 
 export type ToolCall = {
@@ -11,20 +21,97 @@ export type ToolCall = {
 
 export type Replacement = { readonly output: unknown };
 
-/** A rule returns the replacement for a call it recognizes, or undefined to pass. */
-export type MaskRule = (call: ToolCall) => Replacement | undefined;
+/**
+ * A text rule rewrites one string; it never has to recognize a mask it already placed. `file`
+ * is the file the text came from, undefined when it is not known (Bash output).
+ */
+export type TextRule = (text: string, file?: string) => string;
 
-const rules: readonly MaskRule[] = [
-  (call) => maskEnvFileRead(call.toolName, call.toolInput, call.toolResponse),
-];
+const TEXT_TOOLS: ReadonlySet<string> = new Set(["Read", "Bash", "Grep"]);
 
-/** The first rule that replaces the result wins; undefined leaves the original output. */
+/** Rules that read the text alone; over Grep content they run on the whole text. */
+const textOnlyRules: readonly TextRule[] = [maskTokenShapes];
+
+/** Rules that depend on the file; over Grep content they run on each row's line part. */
+const fileRules: readonly TextRule[] = [maskSecretAssignments];
+
+const NOTICES = new RegExp(
+  `(${[MASK_TEXT, WITHHELD_TEXT].map((notice) => notice.replace(/[\][\\^$.*+?(){}|]/g, "\\$&")).join("|")})`,
+);
+
+/** Runs a rule over the text between notices, so a mask is never masked again. */
+function outsideNotices(rule: TextRule): TextRule {
+  return (text, file) =>
+    text
+      .split(NOTICES)
+      .map((part, index) => (index % 2 === 1 ? part : rule(part, file)))
+      .join("");
+}
+
+function applyRules(rules: readonly TextRule[], text: string, file: string | undefined): string {
+  return rules.reduce((current, rule) => outsideNotices(rule)(current, file), text);
+}
+
+function maskText(text: string, file: string | undefined): string {
+  return applyRules(fileRules, applyRules(textOnlyRules, text, file), file);
+}
+
+function stringField(value: unknown, key: string): string | undefined {
+  const field = isRecord(value) ? value[key] : undefined;
+  return typeof field === "string" ? field : undefined;
+}
+
+/** Grep content is masked row by row with each row's file; every other string has no file. */
+function maskGrepResult(output: unknown, toolInput: unknown): MappedStrings {
+  const content = isRecord(output) ? output["content"] : undefined;
+  if (!isRecord(output) || output["mode"] !== "content" || typeof content !== "string") {
+    return mapStrings(output, (text) => maskText(text, undefined));
+  }
+  const others = mapStrings({ ...output, content: "" }, (text) => maskText(text, undefined));
+  const rows = mapGrepRows(
+    applyRules(textOnlyRules, content, undefined),
+    stringField(toolInput, "path"),
+    (line, file) => applyRules(fileRules, line, file),
+  );
+  return {
+    value: { ...(isRecord(others.value) ? others.value : output), content: rows },
+    changed: others.changed || rows !== content,
+  };
+}
+
+function maskTextResult(call: ToolCall, output: unknown): MappedStrings {
+  if (call.toolName === "Grep") {
+    return maskGrepResult(output, call.toolInput);
+  }
+  const file = call.toolName === "Read" ? stringField(call.toolInput, "file_path") : undefined;
+  return mapStrings(output, (text) => maskText(text, file));
+}
+
+/**
+ * Runs every applicable rule in order over the result: the env-file Read rule, the env-file
+ * Grep rule, then the text rules over every string leaf. A result with nothing to hide gives
+ * undefined. A withheld env-file Read is final: no later rule sees it.
+ */
 export function maskToolResult(call: ToolCall): Replacement | undefined {
-  for (const rule of rules) {
-    const replacement = rule(call);
-    if (replacement !== undefined) {
-      return replacement;
+  const read = maskEnvFileRead(call.toolName, call.toolInput, call.toolResponse);
+  if (read?.withheld === true) {
+    return { output: read.output };
+  }
+  let output = read === undefined ? call.toolResponse : read.output;
+  let changed = read !== undefined;
+
+  const grep = maskEnvFileGrep(call.toolName, call.toolInput, output);
+  if (grep !== undefined) {
+    output = grep;
+    changed = true;
+  }
+
+  if (TEXT_TOOLS.has(call.toolName)) {
+    const text = maskTextResult(call, output);
+    if (text.changed) {
+      output = text.value;
+      changed = true;
     }
   }
-  return undefined;
+  return changed ? { output } : undefined;
 }

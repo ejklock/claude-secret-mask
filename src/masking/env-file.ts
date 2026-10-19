@@ -1,3 +1,5 @@
+import { isRecord, mapStrings } from "./strings.ts";
+
 export const MASK_TEXT = "[MASKED by secret-mask: original value hidden for security]";
 export const WITHHELD_TEXT =
   "[WITHHELD by secret-mask: this output could not be checked, so it was hidden for security]";
@@ -91,22 +93,131 @@ export function maskEnvFileText(text: string): MaskedText {
   return { text: out, changed: out !== text };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+const NUMBERED_ROW = /^\d+[:-]/;
+const ROW_LOCATION = /[:-]\d+[:-]/g;
+// No real path is longer; the bound keeps a hostile row from costing a scan per separator.
+const MAX_PATH_LENGTH = 4096;
+
+function maskRowLine(line: string): string {
+  return maskEnvFileText(line).text;
 }
 
-function withholdStrings(value: unknown): unknown {
-  if (typeof value === "string") {
-    return WITHHELD_TEXT;
+type LocatedRow = { readonly file: string; readonly lineStart: number };
+
+/** Where the line part starts in a "path:N:line" or "path-N-line" row whose path `accept`s. */
+function locateRowLine(row: string, accept: (file: string) => boolean): LocatedRow | undefined {
+  const location = new RegExp(ROW_LOCATION);
+  for (let hit = location.exec(row); hit !== null; hit = location.exec(row)) {
+    if (hit.index > MAX_PATH_LENGTH) {
+      return undefined;
+    }
+    const file = row.slice(0, hit.index);
+    if (accept(file)) {
+      return { file, lineStart: hit.index + hit[0].length };
+    }
+    location.lastIndex = hit.index + 1;
   }
-  if (Array.isArray(value)) {
-    return value.map(withholdStrings);
-  }
-  if (isRecord(value)) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withholdStrings(v)]));
-  }
-  return value;
+  return undefined;
 }
+
+function envFileRowLineStart(row: string): number | undefined {
+  return locateRowLine(row, isEnvFile)?.lineStart;
+}
+
+type SplitRow = {
+  readonly file: string | undefined;
+  readonly prefix: string;
+  readonly line: string;
+};
+
+function hasExtension(file: string): boolean {
+  return file.slice(file.lastIndexOf("/") + 1).includes(".");
+}
+
+/**
+ * The file and line part of a Grep content row. Rows of a search in one file are "N:line"; a
+ * searched path without an extension may be a directory, so its rows are read as "path:N:line"
+ * first. A row with no location keeps `file` undefined and is all line part.
+ */
+function splitGrepRow(row: string, searched: string | undefined): SplitRow {
+  const numbered = NUMBERED_ROW.exec(row)?.[0];
+  const single =
+    searched !== undefined && numbered !== undefined
+      ? { file: searched, lineStart: numbered.length }
+      : undefined;
+  const located =
+    single !== undefined && hasExtension(single.file)
+      ? single
+      : (locateRowLine(row, () => true) ?? single);
+  const lineStart = located?.lineStart ?? 0;
+  return { file: located?.file, prefix: row.slice(0, lineStart), line: row.slice(lineStart) };
+}
+
+/**
+ * Maps the line part of every row of a Grep content string with the file the row came from,
+ * keeping each row's prefix, the "--" separators and the line endings. `searched` is the
+ * path the search was given.
+ */
+export function mapGrepRows(
+  content: string,
+  searched: string | undefined,
+  map: (line: string, file: string | undefined) => string,
+): string {
+  return content
+    .split(/(\r?\n)/)
+    .map((part, index) => {
+      if (index % 2 === 1 || part === "--") {
+        return part;
+      }
+      const row = splitGrepRow(part, searched);
+      return row.prefix + map(row.line, row.file);
+    })
+    .join("");
+}
+
+function maskGrepRow(row: string, searchedIsEnvFile: boolean): string {
+  if (searchedIsEnvFile) {
+    if (row === "--") {
+      return row;
+    }
+    const prefix = NUMBERED_ROW.exec(row)?.[0] ?? "";
+    return prefix + maskRowLine(row.slice(prefix.length));
+  }
+  const lineStart = envFileRowLineStart(row);
+  return lineStart === undefined ? row : row.slice(0, lineStart) + maskRowLine(row.slice(lineStart));
+}
+
+/**
+ * The replacement result for a Grep in content mode, or undefined when no row of an env file
+ * holds anything to hide. Rows of an env file are masked like a Read of it; other rows stay.
+ */
+export function maskEnvFileGrep(
+  toolName: string,
+  toolInput: unknown,
+  toolResponse: unknown,
+): unknown {
+  if (toolName !== "Grep" || !isRecord(toolResponse) || toolResponse["mode"] !== "content") {
+    return undefined;
+  }
+  const content = toolResponse["content"];
+  if (typeof content !== "string") {
+    return undefined;
+  }
+  const searched = isRecord(toolInput) ? toolInput["path"] : undefined;
+  const searchedIsEnvFile = typeof searched === "string" && isEnvFile(searched);
+  const masked = content
+    .split(/(\r?\n)/)
+    .map((part, index) => (index % 2 === 1 ? part : maskGrepRow(part, searchedIsEnvFile)))
+    .join("");
+  return masked === content ? undefined : { ...toolResponse, content: masked };
+}
+
+function isEnvFileRead(toolName: string, toolInput: unknown): boolean {
+  const filePath = isRecord(toolInput) ? toolInput["file_path"] : undefined;
+  return toolName === "Read" && typeof filePath === "string" && isEnvFile(filePath);
+}
+
+export type EnvFileReadResult = { readonly output: unknown; readonly withheld: boolean };
 
 /**
  * The replacement result for a Read of an env file, or undefined when the call is not
@@ -116,22 +227,18 @@ export function maskEnvFileRead(
   toolName: string,
   toolInput: unknown,
   toolResponse: unknown,
-): { readonly output: unknown } | undefined {
-  if (toolName !== "Read" || !isRecord(toolInput)) {
-    return undefined;
-  }
-  const filePath = toolInput["file_path"];
-  if (typeof filePath !== "string" || !isEnvFile(filePath)) {
+): EnvFileReadResult | undefined {
+  if (!isEnvFileRead(toolName, toolInput)) {
     return undefined;
   }
   const file = isRecord(toolResponse) ? toolResponse["file"] : undefined;
   const content = isRecord(file) ? file["content"] : undefined;
   if (!isRecord(toolResponse) || !isRecord(file) || typeof content !== "string") {
-    return { output: withholdStrings(toolResponse) };
+    return { output: mapStrings(toolResponse, () => WITHHELD_TEXT).value, withheld: true };
   }
   const masked = maskEnvFileText(content);
   if (!masked.changed) {
     return undefined;
   }
-  return { output: { ...toolResponse, file: { ...file, content: masked.text } } };
+  return { output: { ...toolResponse, file: { ...file, content: masked.text } }, withheld: false };
 }

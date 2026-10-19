@@ -12,9 +12,13 @@ The model sees the notice, so it knows the value was hidden on purpose and has n
 
 ## What is masked
 
-- Every value in a `.env`, `.env.example` or `.env.*` file.
-- Well-known token shapes (cloud keys, VCS tokens, private key blocks, and similar).
-- Values of secret-named environment variables.
+Rules run in order over the result of Read, Bash and Grep; every string in the result is checked.
+
+- Every value in a `.env`, `.env.example` or `.env.*` file, in a Read and in the rows of a Grep in content mode. The file is judged by its path alone.
+- Well-known token shapes anywhere in the text, replaced whole: AWS access key ids, GitHub, GitLab, Slack (and webhook URLs), Stripe, Google, Anthropic, OpenAI and npm tokens, JWTs, and private key blocks (a block with no end is masked to the end of the text). In a URL with credentials only the password is hidden, and in an `Authorization` header only the value after `Bearer`, `Basic` or `Token`. The shapes are a curated subset of the default rules of [gitleaks](https://github.com/gitleaks/gitleaks) (MIT).
+- The literal value of a secret-named assignment, with the name and the operator kept. A name is secret-named when one of its words is `secret`, `token`, `password`, `pass`, `credential`, `apikey`, `dsn`, `salt` and similar, or its last word is `key`. It covers `NAME=value`, a quoted string after `:` or `=` (JSON, YAML, code) and a YAML `name: value` line (skipped in source-code files and for type names or values ending in `;` or `,`). Empty values and references such as `$NAME` are left alone.
+
+A mask already in the text is never masked again, and a result with nothing to hide is left untouched.
 
 ## Where the mask applies
 
