@@ -1,0 +1,17 @@
+{
+  "name": "secret-mask",
+  "owner": {
+    "name": "Evaldo Klock",
+    "url": "https://github.com/ejklock"
+  },
+  "description": "A Claude Code plugin marketplace with one plugin that masks secrets in Read, Bash and Grep results.",
+  "plugins": [
+    {
+      "name": "secret-mask",
+      "source": ".",
+      "description": "A PostToolUse hook that masks .env values, token shapes and secret-named values in Read, Bash and Grep results before the model, the transcript and the terminal see them.",
+      "category": "security",
+      "tags": ["secrets", "dotenv", "redaction", "hooks", "security"]
+    }
+  ]
+}

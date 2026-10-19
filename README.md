@@ -1,31 +1,78 @@
-# claude-secret-mask
+# claude-secret-mask: a Claude Code plugin that masks secrets in .env files and command output
 
-A Claude Code plugin that masks secrets in tool results before the model reads them.
+claude-secret-mask is a Claude Code plugin with a PostToolUse hook. It redacts secrets, such as `.env` values, API tokens and passwords, in the results of Read, Bash and Grep before the model reads them.
 
-A PostToolUse hook rewrites the output of Read, Bash and Grep so that a secret value is replaced by an explicit notice, while the key name stays:
+## The problem
+
+Claude Code reads files and runs commands for you. When it reads a `.env` file, or runs a command that prints a token, the secret goes into the model's context. It is also stored in the session transcript and drawn in the terminal.
+
+This plugin replaces the secret with a notice before it gets there. The key name stays, so the model knows a value exists and was hidden on purpose.
+
+## Install
+
+Needs Node 22.18 or newer on your PATH. The hook runs the TypeScript sources with Node directly, with no build step.
+
+Inside Claude Code:
 
 ```
+/plugin marketplace add ejklock/claude-secret-mask
+/plugin install secret-mask@secret-mask
+```
+
+On Claude Code 2.1.275 or later, one step does both:
+
+```
+/plugin install secret-mask --marketplace ejklock/claude-secret-mask
+```
+
+From a shell:
+
+```
+claude plugin marketplace add ejklock/claude-secret-mask
+claude plugin install secret-mask@secret-mask
+```
+
+To try it from a local clone without installing: `claude --plugin-dir /path/to/claude-secret-mask`.
+
+## Example
+
+A `.env` file with fake values:
+
+```
+DATABASE_HOST=db.example.test
+API_KEY=fake-api-key-value
+APP_NAME=demo
+```
+
+What the model sees when it reads that file:
+
+```
+DATABASE_HOST=[MASKED by secret-mask: original value hidden for security]
 API_KEY=[MASKED by secret-mask: original value hidden for security]
+APP_NAME=[MASKED by secret-mask: original value hidden for security]
 ```
 
-The model sees the notice, so it knows the value was hidden on purpose and has no leak to warn about.
+Every value of an env file is masked, not only the ones that look secret.
 
-## What is masked
+## What it covers
 
-Rules run in order over the result of Read, Bash and Grep; every string in the result is checked.
+The rules run in order over every string of a Read, Bash or Grep result.
 
-- Every value in a `.env`, `.env.example` or `.env.*` file, in a Read and in the rows of a Grep in content mode. The file is judged by its path alone.
-- Well-known token shapes anywhere in the text, replaced whole: AWS access key ids, GitHub, GitLab, Slack (and webhook URLs), Stripe, Google, Anthropic, OpenAI and npm tokens, JWTs, and private key blocks (a block with no end is masked to the end of the text). In a URL with credentials only the password is hidden, and in an `Authorization` header only the value after `Bearer`, `Basic` or `Token`. The shapes are a curated subset of the default rules of [gitleaks](https://github.com/gitleaks/gitleaks) (MIT).
-- The literal value of a secret-named assignment, with the name and the operator kept. A name is secret-named when one of its words is `secret`, `token`, `password`, `pass`, `credential`, `apikey`, `dsn`, `salt` and similar, or its last word is `key`. It covers `NAME=value`, a quoted string after `:` or `=` (JSON, YAML, code) and a YAML `name: value` line (skipped in source-code files and for type names or values ending in `;` or `,`). Empty values and references such as `$NAME` are left alone.
+- **Env files.** Every value in a `.env`, `.env.example` or `.env.*` file is masked. This applies to a Read, to the rows of a Grep in content mode, and to the output of a Bash command that names such a file (a word of the command whose basename is `.env` or starts with `.env.`). The file is judged by its path alone.
+- **Token shapes.** Well-known token shapes are replaced whole, anywhere in the text: AWS access key ids, GitHub, GitLab, Slack (and Slack webhook URLs), Stripe, Google, Anthropic, OpenAI and npm tokens, JWTs, and private key blocks (a block with no end is masked to the end of the text). In a URL with credentials only the password is hidden. In an `Authorization` header only the value after `Bearer`, `Basic` or `Token` is hidden. The shapes are a curated subset of the default rules of [gitleaks](https://github.com/gitleaks/gitleaks) (MIT).
+- **Secret-named assignments.** The literal value of an assignment is masked when its name is secret-named, and the name and the operator stay. A name is secret-named when one of its words is `secret`, `token`, `password`, `pass`, `credential`, `apikey`, `dsn`, `salt` and similar, or its last word is `key`. It covers `NAME=value`, a quoted string after `:` or `=` (JSON, YAML, code) and a YAML `name: value` line. The YAML form is skipped in source-code files, and for type names and values ending in `;` or `,`. Empty values and references such as `$NAME` are left alone.
+- **Known values.** A secret value held by an env file directly inside the working directory, or by an environment variable of the hook process, is masked wherever it appears in a result, longest first. Only the first 1 MiB of each file is read. A value is selected when:
+  - its name is secret-named and it has 8 or more characters; or
+  - under any name, it has 16 or more characters, no whitespace, no `://`, no leading `/`, `./`, `../` or `~/`, and mixes at least 3 of lowercase, uppercase, digit and other characters (other counts only characters outside `: / . - _ @`).
 
-- Known values: a secret value that a root `.env` file or the hook's own environment holds, wherever it appears in a result, replaced literally and longest first. The files are every env file directly inside the working directory of the hook input (one level only, first 1 MiB of each). A value is selected when its name is secret-named and it has 8 or more characters, or, under any name, when it has 16 or more characters, no whitespace, no `://`, no leading `/`, `./`, `../` or `~/`, and mixes at least 3 of lowercase, uppercase, digit and other (other counts only characters outside `: / . - _ @`). References (`$NAME`, `{{ ... }}`), `PWD`, `OLDPWD`, and text inside the mask notices are never selected. Short ordinary values such as `production` or `localhost` stay visible in other files, because masking them everywhere would hide ordinary words; an env file is already masked whole.
-- A Bash command that names an env file (a word, split on whitespace and `; & | < > ( )` with quotes removed, whose basename is `.env` or starts with `.env.`) has its stdout and stderr masked like a Read of that file, every key included.
+  References (`$NAME`, `{{ ... }}`), `PWD`, `OLDPWD` and text inside the notices are never selected. Short ordinary values such as `production` or `localhost` stay visible in other files, because masking them everywhere would hide ordinary words. An env file is already masked whole.
+- **Fail closed.** If the content of an env-file Read result cannot be read, the whole result is replaced by `[WITHHELD by secret-mask: this output could not be checked, so it was hidden for security]`.
 
-A mask already in the text is never masked again, and a result with nothing to hide is left untouched.
+A mask already in the text is never masked again. A result with nothing to hide is left untouched.
 
-## Where the mask applies
+## Limits
 
-Measured on Claude Code 2.1.300, in [docs/research/2026-10-19-updated-tool-output-probe.md](docs/research/2026-10-19-updated-tool-output-probe.md):
+Measured on Claude Code 2.1.300 (see [how it was verified](#how-it-was-verified)):
 
 | Surface | Sees the original? |
 |---|---|
@@ -36,19 +83,31 @@ Measured on Claude Code 2.1.300, in [docs/research/2026-10-19-updated-tool-outpu
 | Other PostToolUse hooks | Yes |
 | What you type in a prompt | Yes; a hook cannot rewrite a prompt |
 
-## Install and test
+More limits:
 
-Load from a local path: `claude --plugin-dir /path/to/claude-secret-mask`.
+- Only Read, Bash and Grep are covered. Edit, Write, MCP tools and WebFetch are not.
+- A Grep or Read of an env file below the working directory is masked by name, but its values are not learned as known values. Only env files directly inside the working directory are.
+- A secret with no covered name, shape or known value is not masked.
 
-Needs Node 22.18 or newer (`.nvmrc` pins 24); the sources run directly, with no build.
+## How it was verified
+
+- [The research note](docs/research/2026-10-19-updated-tool-output-probe.md) records a probe of `updatedToolOutput` on Claude Code 2.1.300: with the hook, the session transcript held 0 originals; without it, 4.
+- [`scripts/smoke.sh`](scripts/smoke.sh) is a real-run smoke test. It starts Claude Code with the plugin, has the model read a `.env` file with Read, Bash and Grep, read a notes file holding a token, and print a secret-named environment variable. It fails if any fake value reaches the output stream or the session transcript.
+- Unit tests cover each rule: `node --test`.
+
+## Development
 
 ```
 npm install
-npm test            # node --test
-npm run typecheck   # tsc --noEmit
+npm test                # node --test
+npm run typecheck       # tsc --noEmit
 bash scripts/smoke.sh   # real Claude Code run
 ```
 
-## Status
+`.nvmrc` pins Node 24. Fixtures hold fake values only.
 
-Under development; not published.
+See [CHANGELOG.md](CHANGELOG.md) for releases and [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+## License
+
+[MIT](LICENSE)

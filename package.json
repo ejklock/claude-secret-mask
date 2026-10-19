@@ -2,6 +2,27 @@
   "name": "claude-secret-mask",
   "version": "0.1.0",
   "private": true,
+  "description": "A Claude Code plugin that masks secrets in Read, Bash and Grep results with a PostToolUse hook.",
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "claude-code-hooks",
+    "secrets",
+    "dotenv",
+    "redaction",
+    "security",
+    "llm-security"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ejklock/claude-secret-mask.git"
+  },
+  "homepage": "https://github.com/ejklock/claude-secret-mask#readme",
+  "bugs": {
+    "url": "https://github.com/ejklock/claude-secret-mask/issues"
+  },
+  "license": "MIT",
+  "author": "Evaldo Klock",
   "type": "module",
   "engines": {
     "node": ">=22.18"
