@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { maskToolResult } from "./masking/index.ts";
+import { loadKnownValues } from "./masking/known-values.ts";
 import type { ToolCall } from "./masking/index.ts";
+
+function stringProperty(value: object, key: string): string | undefined {
+  const field: unknown = Reflect.get(value, key);
+  return typeof field === "string" ? field : undefined;
+}
 
 function parseToolCall(raw: string): ToolCall | undefined {
   let parsed: unknown;
@@ -16,10 +22,12 @@ function parseToolCall(raw: string): ToolCall | undefined {
   if (typeof toolName !== "string") {
     return undefined;
   }
+  const cwd = stringProperty(parsed, "cwd");
   return {
     toolName,
     toolInput: "tool_input" in parsed ? parsed.tool_input : undefined,
     toolResponse: "tool_response" in parsed ? parsed.tool_response : undefined,
+    ...(cwd === undefined ? {} : { cwd }),
   };
 }
 
@@ -29,7 +37,7 @@ function main(): number {
     process.stderr.write("secret-mask: hook input is not a JSON object with a string tool_name\n");
     return 2;
   }
-  const replacement = maskToolResult(call);
+  const replacement = maskToolResult(call, loadKnownValues(call.cwd, process.env));
   if (replacement !== undefined) {
     process.stdout.write(
       JSON.stringify({

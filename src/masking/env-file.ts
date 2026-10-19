@@ -8,7 +8,7 @@ export type MaskedText = { readonly text: string; readonly changed: boolean };
 
 type Quote = '"' | "'";
 
-const PAIR = /^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*)(.*)$/;
+const PAIR = /^(\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*)(.*)$/;
 const COMMENT_AFTER_VALUE = /^\s+#/;
 
 /** An env file is named by its basename alone; the target of a symlink is never consulted. */
@@ -71,10 +71,10 @@ function maskLine(line: string, openQuote: Quote | undefined): LineResult {
   }
   const pair = PAIR.exec(line);
   // Base64 padding ("abc==") parses as a key with value "=", which would leak the key part.
-  if (pair === null || /^=+$/.test(pair[2] ?? "")) {
+  if (pair === null || /^=+$/.test(pair[3] ?? "")) {
     return { line: MASK_TEXT, openQuote: undefined };
   }
-  return maskPair(pair[1] ?? "", pair[2] ?? "");
+  return maskPair(pair[1] ?? "", pair[3] ?? "");
 }
 
 /** Hides every value and keeps every key, comment, blank line and line ending. */
@@ -91,6 +91,62 @@ export function maskEnvFileText(text: string): MaskedText {
   });
   const out = masked.join("");
   return { text: out, changed: out !== text };
+}
+
+export type EnvEntry = { readonly name: string; readonly value: string };
+
+type PendingValue = { readonly name: string; readonly quote: Quote; readonly value: string };
+
+function unquotedValue(rest: string): string {
+  const commentAt = rest.search(/\s#/);
+  return (commentAt === -1 ? rest : rest.slice(0, commentAt)).trim();
+}
+
+type EntryStep = { readonly entry?: EnvEntry; readonly pending?: PendingValue };
+
+function continueEntry(pending: PendingValue, line: string): EntryStep {
+  const end = closingQuoteIndex(line, pending.quote, 0);
+  const value = `${pending.value}\n${end === -1 ? line : line.slice(0, end)}`;
+  return end === -1 ? { pending: { ...pending, value } } : { entry: { name: pending.name, value } };
+}
+
+function startEntry(line: string): EntryStep {
+  const trimmed = line.trim();
+  const pair = trimmed === "" || trimmed.startsWith("#") ? null : PAIR.exec(line);
+  const name = pair?.[2];
+  const rest = pair?.[3] ?? "";
+  if (name === undefined || /^=+$/.test(rest)) {
+    return {};
+  }
+  const first = rest[0];
+  if (first !== '"' && first !== "'") {
+    return { entry: { name, value: unquotedValue(rest) } };
+  }
+  const end = closingQuoteIndex(rest, first, 1);
+  return end === -1
+    ? { pending: { name, quote: first, value: rest.slice(1) } }
+    : { entry: { name, value: rest.slice(1, end) } };
+}
+
+/**
+ * The name and value of every assignment in env text, read with the line grammar of
+ * maskEnvFileText: comments and blank lines skipped, a quoted value without its quotes, and a
+ * quoted value that spans lines joined with "\n". An unterminated quote runs to the end.
+ */
+export function parseEnvEntries(text: string): readonly EnvEntry[] {
+  const entries: EnvEntry[] = [];
+  let pending: PendingValue | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const step = pending === undefined ? startEntry(line) : continueEntry(pending, line);
+    if (step.entry !== undefined) {
+      entries.push(step.entry);
+    }
+    pending = step.pending;
+  }
+  if (pending !== undefined) {
+    entries.push({ name: pending.name, value: pending.value });
+  }
+  return entries;
 }
 
 const NUMBERED_ROW = /^\d+[:-]/;

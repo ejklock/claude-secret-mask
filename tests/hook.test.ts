@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -390,5 +398,131 @@ describe("hook entry applies the yaml scalar rule by file", () => {
   it("uses the searched file for rows without a path", () => {
     assert.equal(grepContent("config/app.yml", "3:password: hunter2-fake"), `3:password: ${MASK}`);
     assert.equal(grepContent("src/a.ts", "3:  token: hunter2-fake"), "3:  token: hunter2-fake");
+  });
+});
+
+describe("hook entry hides known values and env-file commands", () => {
+  const DB_VALUE = "fake-db-value-0001";
+  const ENV_VALUE = "fake-service-token-0002";
+  let project = "";
+  before(() => {
+    project = mkdtempSync(join(tmpdir(), "secret-mask-known-hook-"));
+    writeFileSync(
+      join(project, ".env"),
+      `DB_PASSWORD=${DB_VALUE}\nAPP_NAME=fake-app-name\n`,
+    );
+  });
+  after(() => {
+    rmSync(project, { recursive: true, force: true });
+  });
+
+  function runWith(cwd: string | undefined, env: Record<string, string>, call: object) {
+    const input = JSON.stringify({
+      session_id: "s",
+      transcript_path: "/t",
+      hook_event_name: "PostToolUse",
+      ...(cwd === undefined ? {} : { cwd }),
+      ...call,
+    });
+    const result = spawnSync(process.execPath, [HOOK], { input, encoding: "utf8", env });
+    const updated =
+      result.stdout === "" ? undefined : JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput;
+    return { status: result.status, stdout: result.stdout, updated };
+  }
+
+  const baseEnv = { PATH: process.env["PATH"] ?? "", SERVICE_TOKEN: ENV_VALUE };
+  const bashCall = (command: string, stdout: string) => ({
+    tool_name: "Bash",
+    tool_input: { command },
+    tool_response: { stdout, stderr: "", interrupted: false },
+  });
+
+  it("masks a .env value printed under another name in Bash output", () => {
+    const run1 = runWith(project, baseEnv, bashCall("env", `OTHER=${DB_VALUE}\nHOME=/h\n`));
+    assert.equal(run1.status, 0);
+    assert.deepEqual(run1.updated, {
+      stdout: `OTHER=${MASK}\nHOME=/h\n`,
+      stderr: "",
+      interrupted: false,
+    });
+    assert.equal(run1.stdout.includes(DB_VALUE), false);
+  });
+
+  it("masks a .env value in a Read of a file that is not an env file", () => {
+    const response = readResponse("/x/notes.txt", `note ${DB_VALUE} end\n`);
+    const out = runWith(project, baseEnv, {
+      tool_name: "Read",
+      tool_input: { file_path: "/x/notes.txt" },
+      tool_response: response,
+    });
+    assert.deepEqual(out.updated, {
+      ...response,
+      file: { ...response.file, content: `note ${MASK} end\n` },
+    });
+    assert.equal(out.stdout.includes(DB_VALUE), false);
+  });
+
+  it("masks a .env value in a Grep row", () => {
+    const response = {
+      mode: "content",
+      numFiles: 1,
+      filenames: ["/x/a.txt"],
+      content: `/x/a.txt:4:see ${DB_VALUE}`,
+      numLines: 1,
+      totalLines: 1,
+    };
+    const out = runWith(project, baseEnv, {
+      tool_name: "Grep",
+      tool_input: { pattern: "see", path: "/x" },
+      tool_response: response,
+    });
+    assert.deepEqual(out.updated, { ...response, content: `/x/a.txt:4:see ${MASK}` });
+  });
+
+  it("masks the value of a secret-named variable of the hook's environment", () => {
+    const out = runWith(project, baseEnv, bashCall("printenv X", `${ENV_VALUE}\n`));
+    assert.deepEqual(out.updated, { stdout: `${MASK}\n`, stderr: "", interrupted: false });
+  });
+
+  it("masks the environment value when the input has no cwd", () => {
+    const out = runWith(undefined, baseEnv, bashCall("printenv X", `${ENV_VALUE}\n`));
+    assert.deepEqual(out.updated, { stdout: `${MASK}\n`, stderr: "", interrupted: false });
+    const dbValue = runWith(undefined, baseEnv, bashCall("env", `${DB_VALUE}\n`));
+    assert.equal(dbValue.updated, undefined);
+  });
+
+  it("masks every key of a Bash command that prints an env file", () => {
+    const out = runWith(project, baseEnv, bashCall("cat .env", "APP_NAME=fake-app-name\nPORT=3000\n"));
+    assert.deepEqual(out.updated, {
+      stdout: `APP_NAME=${MASK}\nPORT=${MASK}\n`,
+      stderr: "",
+      interrupted: false,
+    });
+    assert.equal(out.stdout.includes("fake-app-name"), false);
+  });
+
+  it("prints nothing when there is nothing to hide", () => {
+    const out = runWith(project, baseEnv, bashCall("ls", "a.txt\nb.txt\n"));
+    assert.equal(out.status, 0);
+    assert.equal(out.stdout, "");
+  });
+
+  it("exits 0 with a malformed or unreadable env file in cwd", () => {
+    const dir = mkdtempSync(join(tmpdir(), "secret-mask-bad-env-"));
+    try {
+      writeFileSync(join(dir, ".env"), 'DB_PASSWORD="never closed\n=\n');
+      mkdirSync(join(dir, ".env.d"));
+      writeFileSync(join(dir, ".env.local"), "API_TOKEN=fake-unreadable-1\n");
+      chmodSync(join(dir, ".env.local"), 0o000);
+      try {
+        const out = runWith(dir, baseEnv, bashCall("env", "HOME=/h\n"));
+        assert.equal(out.status, 0);
+        assert.equal(out.stdout, "");
+      } finally {
+        chmodSync(join(dir, ".env.local"), 0o600);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

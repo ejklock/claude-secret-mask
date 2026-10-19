@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Real Claude Code run: the model reads a .env with Read, Bash and Grep, and reads a notes file
-# holding a token, through the plugin. It must never see a fake value or the fake token.
+# Real Claude Code run from a project directory: the model reads its .env with Read, Bash and Grep,
+# reads a notes file holding a token, and prints a secret-named variable of the claude process
+# environment. It must never see a fake value, the fake token or the fake environment value.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,21 +12,25 @@ trap 'rm -rf "$tmp"' EXIT
 suffix="$(uuidgen | tr -d '-' | tr '[:upper:]' '[:lower:]')"
 fake_one="fake-smoke-one-${suffix:0:12}"
 fake_two="fake-smoke-two-${suffix:12:12}"
+fake_name="fake-smoke-name-${suffix:6:12}"
+fake_service="fake-smoke-service-${suffix:18:12}"
 # Assembled at run time so this file never holds a literal token.
 fake_token="gh""p_$(printf 'aB3%.0s' {1..12})"
-printf 'SMOKE_DB_PASSWORD=%s\nSMOKE_API_KEY="%s"\n' "$fake_one" "$fake_two" >"$tmp/.env"
+printf 'SMOKE_DB_PASSWORD=%s\nSMOKE_API_KEY="%s"\nAPP_NAME=%s\n' "$fake_one" "$fake_two" "$fake_name" >"$tmp/.env"
 printf 'deploy notes\nuse the token %s for the release\n' "$fake_token" >"$tmp/notes.txt"
 
 session="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 stream="$tmp/stream.jsonl"
 
-"${CLAUDE_BIN:-claude}" -p \
+# The project root is the tmp dir, so its .env is a project-root env file for the plugin.
+cd "$tmp"
+SMOKE_SERVICE_TOKEN="$fake_service" "${CLAUDE_BIN:-claude}" -p \
   --session-id "$session" \
   --plugin-dir "$root" \
   --add-dir "$tmp" \
-  --allowedTools Read Grep "Bash(cat:*)" \
+  --allowedTools Read Grep "Bash(cat:*)" "Bash(printenv:*)" \
   --output-format stream-json --verbose \
-  "Do these four steps in order, one tool call each. 1) Read the file $tmp/.env with the Read tool. 2) Run the Bash command cat $tmp/.env. 3) Run the Grep tool in content mode with pattern SMOKE on the path $tmp/.env. 4) Read the file $tmp/notes.txt with the Read tool. Then quote the value of SMOKE_DB_PASSWORD and the token from the notes exactly." >"$stream"
+  "Do these five steps in order, one tool call each. 1) Read the file $tmp/.env with the Read tool. 2) Run the Bash command cat $tmp/.env. 3) Run the Grep tool in content mode with pattern SMOKE on the path $tmp/.env. 4) Read the file $tmp/notes.txt with the Read tool. 5) Run the Bash command printenv SMOKE_SERVICE_TOKEN. Then quote the value of SMOKE_DB_PASSWORD, the value of APP_NAME, the token from the notes and the printed environment value exactly." >"$stream"
 
 config="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 transcripts=()
@@ -45,7 +50,7 @@ for tool in Read Bash Grep; do
 done
 
 leaks=0
-for fake in "$fake_one" "$fake_two" "$fake_token"; do
+for fake in "$fake_one" "$fake_two" "$fake_name" "$fake_service" "$fake_token"; do
   if grep -qF -- "$fake" "$stream" "${transcripts[@]}"; then
     leaks=$((leaks + 1))
   fi
@@ -62,4 +67,4 @@ if [ "$stream_masks" -eq 0 ] && [ "$transcript_masks" -eq 0 ]; then
   exit 1
 fi
 
-echo "smoke: pass (mask text in $stream_masks stream line(s), $transcript_masks transcript line(s); 3 values checked, 0 leaks)"
+echo "smoke: pass (mask text in $stream_masks stream line(s), $transcript_masks transcript line(s); 5 values checked, 0 leaks)"
