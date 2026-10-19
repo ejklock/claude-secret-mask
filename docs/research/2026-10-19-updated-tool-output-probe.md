@@ -1,6 +1,6 @@
 # Does PostToolUse updatedToolOutput hide a value from the model, the transcript and the terminal?
 
-Date: 2026-10-19. Claude Code 2.1.300 on macOS. Confidence: high for Read and Bash; Grep not probed.
+Date: 2026-10-19. Claude Code 2.1.300 on macOS. Confidence: high for Read, Bash and Grep.
 
 ## Question
 
@@ -28,6 +28,11 @@ After each run, the session `.jsonl` was searched for the fake value.
 - The replacement must match the built-in tool's output shape; a value that does not match is ignored (documented). A deep copy of `tool_response` that rewrites only strings was accepted for both tools.
 - Read's `tool_response` shape: `{type: "text", file: {filePath, content, numLines, startLine, totalLines}}`.
 - Bash's `tool_response` shape: `{stdout, stderr, interrupted, isImage, noOutputExpected}`.
+- Grep's `tool_response` shape depends on `output_mode`:
+  - `content`: `{mode, numFiles, filenames, content, numLines, totalLines}`. `content` holds `N:line` rows when one file is searched, or `path:N:line` rows across files.
+  - `files_with_matches`: `{mode, filenames, numFiles, totalFiles}`.
+  - `count`: `{mode, numFiles, filenames, content, numMatches}`. `content` holds `path:count`.
+- A Grep run in all three modes, with the same deep-copy hook, stored 0 originals and 11 masks in the session `.jsonl`.
 
 ## Limits
 
