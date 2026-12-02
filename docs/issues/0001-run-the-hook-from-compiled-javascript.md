@@ -14,7 +14,7 @@ The PostToolUse hook ran `node src/hook.ts`, and Node loads its type-stripping m
 
 - `scripts/build.ts` builds `src/**/*.ts` into `dist/**/*.js` with Node's own `module.stripTypeScriptTypes`, then points relative `.ts` imports at `.js`. `npm run build` runs it.
 - `dist/` is committed, because the plugin installs from git and runs no build step at install.
-- `hooks/hooks.json` runs `node "${CLAUDE_PLUGIN_ROOT}/dist/hook.js"`.
+- `dist/hook.js` is the reference the Rust binary is held to, and the Node fallback of `bin/secret-mask-shim`, which `hooks/hooks.json` runs ([ADR 0001](../adr/0001-run-the-masking-rules-from-a-native-binary-behind-a-shim.md)).
 - `tests/hook.test.ts` drives `dist/hook.js`; `tests/build.test.ts` fails when `dist/` differs from the build of `src/`.
 - Kept: the masking rules and every hook output, byte for byte; the sources stay TypeScript, and the unit tests import them.
 

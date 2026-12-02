@@ -10,7 +10,7 @@ This plugin replaces the secret with a notice before it gets there. The key name
 
 ## Install
 
-Needs Node 22.18 or newer on your PATH. The hook runs plain JavaScript from `dist/`, committed in the repository, so installing needs no build step.
+Needs Node 22.18 or newer on your PATH. The hook runs a native binary for macOS on Apple silicon and for Linux on x86-64 and ARM64. On its first call the plugin downloads that binary from this repository's GitHub release, checks its SHA-256, and keeps it in `~/.local/share/secret-mask/`. Until the binary is in place, or on another platform, the hook runs the same rules with Node, a little slower. Nothing needs to be built.
 
 Inside Claude Code:
 
@@ -100,7 +100,9 @@ More limits:
 ```
 npm install
 npm run build           # src/*.ts -> dist/*.js, after every edit under src/
+cargo build --release   # the native hook, which the parity and shim tests run
 npm test                # node --test
+cargo test              # the Rust port's own tests
 npm run typecheck       # tsc --noEmit
 bash scripts/smoke.sh   # real Claude Code run
 ```

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The hook runs a native Rust binary through `bin/secret-mask-shim`, which cuts each Read, Bash and Grep call's hook time from about 45 ms to about 16 ms with the same output. The shim downloads the binary of its pinned release once, checks its SHA-256, and answers with Node until the binary is in place, and whenever the binary refuses an event or fails.
 - The hook runs a compiled `dist/hook.js` instead of `src/hook.ts`, which skips Node's type-stripping loader and cuts each Read, Bash and Grep call's hook time from about 95 ms to about 47 ms.
 
 ## 0.1.0 - 2026-10-19

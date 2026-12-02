@@ -1,0 +1,28 @@
+[workspace]
+members = ["crates/secret-mask-core", "crates/secret-mask"]
+resolver = "3"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ejklock/claude-secret-mask"
+rust-version = "1.88"
+
+[workspace.dependencies]
+fancy-regex = "0.20"
+regex = { version = "1.12", default-features = false, features = ["std", "unicode-perl", "perf"] }
+ryu-js = "1.0"
+serde = "1.0"
+serde_json = { version = "1.0", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
