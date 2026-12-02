@@ -13,7 +13,8 @@ rust-version = "1.88"
 fancy-regex = "0.20"
 regex = { version = "1.12", default-features = false, features = ["std", "unicode-perl", "perf"] }
 ryu-js = "1.0"
-serde_json = { version = "1.0", features = ["preserve_order", "arbitrary_precision"] }
+serde = "1.0"
+serde_json = { version = "1.0", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

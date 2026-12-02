@@ -68,10 +68,70 @@ describe("secret-mask-shim", () => {
   it("masks with the Node build when no binary is installed and nothing can install one", () => {
     const bin = tempDir();
     symlinkSync(process.execPath, join(bin, "node"));
+    symlinkSync(spawnSync("bash", ["-c", "command -v cat"], { encoding: "utf8" }).stdout.trim(), join(bin, "cat"));
     const result = run([SHIM], { PATH: bin, XDG_DATA_HOME: tempDir() }, "/bin/bash");
     assert.equal(result.status, 0);
     assert.equal(result.stdout, nodeOutput());
     assert.match(result.stdout, /MASKED by secret-mask/);
+  });
+
+  describe("never lets an event through unmasked when the binary refuses it", () => {
+    const FAKE = "fake-refused-pass-1";
+    const withSecret = (stdout: string): string =>
+      `{"tool_name":"Bash","tool_input":{"command":"x"},"tool_response":{"stdout":${stdout},"stderr":""}}`;
+    const LONE_SURROGATE = withSecret(`"\\ud800 DB_PASSWORD=${FAKE}"`);
+    const DEEP = withSecret(`${"[".repeat(200)}"DB_PASSWORD=${FAKE}"${"]".repeat(200)}`);
+
+    function throughShim(binaryBody: string | undefined, input: string) {
+      const data = tempDir();
+      const target = join(data, "secret-mask", VERSION, "secret-mask");
+      if (binaryBody === undefined) {
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(BINARY, target);
+      } else {
+        script(target, binaryBody);
+      }
+      const result = spawnSync("bash", [SHIM], {
+        input,
+        encoding: "utf8",
+        env: { PATH: process.env["PATH"], HOME: tempDir(), XDG_DATA_HOME: data },
+      });
+      const node = spawnSync(process.execPath, [join(ROOT, "dist", "hook.js")], { input, encoding: "utf8", env: {} });
+      return { result, node: node.stdout };
+    }
+
+    // The binary reads a lone surrogate as U+FFFD, where Node keeps it and prints it escaped.
+    const cases = [
+      ["a lone UTF-16 surrogate", LONE_SURROGATE, (node: string) => node.replace("\\ud800", "�")],
+      ["200 levels of nesting", DEEP, (node: string) => node],
+    ] as const;
+    for (const [name, input, expected] of cases) {
+      it(`masks an event with ${name}`, () => {
+        const { result, node } = throughShim(undefined, input);
+        assert.equal(result.status, 0);
+        assert.equal(result.stdout, expected(node));
+        assert.match(result.stdout, /MASKED by secret-mask/);
+        assert.equal(result.stdout.includes(FAKE), false);
+      });
+    }
+
+    it("answers with the Node build when the binary exits 2", () => {
+      const { result, node } = throughShim('cat >/dev/null; echo refused >&2; exit 2', LONE_SURROGATE);
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout, node);
+      assert.equal(result.stdout.includes(FAKE), false);
+    });
+
+    it("answers with the Node build when the binary crashes after a partial write", () => {
+      const { result, node } = throughShim('cat >/dev/null; printf "{\\"partial"; kill -SEGV $$', DEEP);
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout, node);
+    });
+
+    it("keeps the binary's empty answer for an event with nothing to hide", () => {
+      const { result } = throughShim("cat >/dev/null; exit 0", LONE_SURROGATE);
+      assert.deepEqual({ status: result.status, stdout: result.stdout }, { status: 0, stdout: "" });
+    });
   });
 
   describe("install", () => {

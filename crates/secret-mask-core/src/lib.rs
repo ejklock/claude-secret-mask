@@ -166,6 +166,54 @@ pub fn mask_tool_result(call: &ToolCall, known_values: &[String]) -> Option<Repl
     changed.then_some(Replacement { output })
 }
 
+/// Reads a JSON event with no nesting limit; the caller provides the stack depth needs.
+/// A lone UTF-16 surrogate escape, which a Rust string cannot hold, reads as U+FFFD.
+fn parse_event(input: &str) -> Option<Value> {
+    let text = if input.contains("\\u") {
+        std::borrow::Cow::Owned(replace_lone_surrogates(input))
+    } else {
+        std::borrow::Cow::Borrowed(input)
+    };
+    let mut deserializer = serde_json::Deserializer::from_str(&text);
+    deserializer.disable_recursion_limit();
+    let value = serde::Deserialize::deserialize(&mut deserializer).ok()?;
+    deserializer.end().ok()?;
+    Some(value)
+}
+
+fn surrogate_escape(text: &str, at: usize) -> Option<u16> {
+    let hex = text.get(at..at + 6)?.strip_prefix("\\u")?;
+    u16::from_str_radix(hex, 16)
+        .ok()
+        .filter(|unit| (0xD800..=0xDFFF).contains(unit))
+}
+
+/// Replaces each `\uD800`-`\uDFFF` escape that is not half of a high-low pair with `�`.
+/// Every other escape, `\\u` included, is copied as written.
+fn replace_lone_surrogates(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut index = 0;
+    while let Some(offset) = input[index..].find('\\') {
+        let at = index + offset;
+        out.push_str(&input[index..at]);
+        let high = surrogate_escape(input, at).filter(|unit| *unit < 0xDC00);
+        let low_next = surrogate_escape(input, at + 6).filter(|unit| *unit >= 0xDC00);
+        if high.is_some() && low_next.is_some() {
+            out.push_str(&input[at..at + 12]);
+            index = at + 12;
+        } else if surrogate_escape(input, at).is_some() {
+            out.push_str("\\uFFFD");
+            index = at + 6;
+        } else {
+            let escaped = input[at + 1..].chars().next().map_or(0, char::len_utf8);
+            out.push_str(&input[at..at + 1 + escaped]);
+            index = at + 1 + escaped;
+        }
+    }
+    out.push_str(&input[index..]);
+    out
+}
+
 /// The hook's answer to one event: the text for stdout, or the message for stderr when the
 /// input is not a JSON object with a string `tool_name`.
 ///
@@ -174,7 +222,7 @@ pub fn mask_tool_result(call: &ToolCall, known_values: &[String]) -> Option<Repl
 pub fn run_hook(input: &str, env: Vec<(String, String)>) -> Result<String, &'static str> {
     const BAD_INPUT: &str =
         "secret-mask: hook input is not a JSON object with a string tool_name\n";
-    let parsed: Value = serde_json::from_str(input).map_err(|_| BAD_INPUT)?;
+    let parsed = parse_event(input).ok_or(BAD_INPUT)?;
     let Value::Object(mut event) = parsed else {
         return Err(BAD_INPUT);
     };
@@ -214,6 +262,27 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn an_event_nested_200_levels_deep_is_read_and_masked() {
+        let (open, close) = ("[".repeat(200), "]".repeat(200));
+        let event = format!(
+            r#"{{"tool_name":"Bash","tool_input":{{"command":"x"}},"tool_response":{{"stdout":{open}"DB_PASSWORD=fake-deep-1"{close}}}}}"#
+        );
+        let expected = format!(
+            r#"{{"hookSpecificOutput":{{"hookEventName":"PostToolUse","updatedToolOutput":{{"stdout":{open}"DB_PASSWORD={MASK_TEXT}"{close}}}}}}}"#
+        );
+        assert_eq!(run_hook(&event, Vec::new()), Ok(expected));
+    }
+
+    #[test]
+    fn a_lone_surrogate_reads_as_the_replacement_character() {
+        let event = r#"{"tool_name":"Bash","tool_input":{"command":"x"},"tool_response":{"stdout":"\ud800 \udc00 😀 \\ud800 DB_PASSWORD=fake-lone-1"}}"#;
+        let expected = format!(
+            "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"updatedToolOutput\":{{\"stdout\":\"\u{FFFD} \u{FFFD} \u{1F600} \\\\ud800 DB_PASSWORD={MASK_TEXT}\"}}}}}}"
+        );
+        assert_eq!(run_hook(event, Vec::new()), Ok(expected));
     }
 
     #[test]

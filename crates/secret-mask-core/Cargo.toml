@@ -12,6 +12,7 @@ publish = false
 fancy-regex.workspace = true
 regex.workspace = true
 ryu-js.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]

@@ -19,7 +19,16 @@ fn hook() -> ExitCode {
             )
         })
         .collect();
-    match secret_mask_core::run_hook(&input, env) {
+    // Parsing, masking, printing and dropping a deep event all recurse, so the work runs on a
+    // thread whose stack is reserved, not committed, at 256 MiB.
+    let input = input.into_owned();
+    let worker = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || secret_mask_core::run_hook(&input, env));
+    let Ok(Ok(result)) = worker.map(std::thread::JoinHandle::join) else {
+        return ExitCode::FAILURE;
+    };
+    match result {
         Ok(answer) => {
             let mut stdout = std::io::stdout().lock();
             if stdout
