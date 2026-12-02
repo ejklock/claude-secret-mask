@@ -10,7 +10,7 @@ This plugin replaces the secret with a notice before it gets there. The key name
 
 ## Install
 
-Needs Node 22.18 or newer on your PATH. The hook runs the TypeScript sources with Node directly, with no build step.
+Needs Node 22.18 or newer on your PATH. The hook runs plain JavaScript from `dist/`, committed in the repository, so installing needs no build step.
 
 Inside Claude Code:
 
@@ -99,6 +99,7 @@ More limits:
 
 ```
 npm install
+npm run build           # src/*.ts -> dist/*.js, after every edit under src/
 npm test                # node --test
 npm run typecheck       # tsc --noEmit
 bash scripts/smoke.sh   # real Claude Code run
