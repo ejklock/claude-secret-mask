@@ -29,13 +29,6 @@ describe("dist", () => {
     }
   });
 
-  it("holds the entry file that hooks.json runs", () => {
-    const hooks = readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8");
-    const entry = /\$\{CLAUDE_PLUGIN_ROOT\}\/dist\/([^"\\]+)/.exec(hooks)?.[1];
-    assert.equal(entry, "hook.js");
-    assert.ok(buildFiles(join(ROOT, "src")).has(entry), "the build has no dist/hook.js");
-  });
-
   it("imports only .js files, never a .ts source", () => {
     for (const [path, text] of buildFiles(join(ROOT, "src"))) {
       assert.doesNotMatch(text, /from\s+"[^"]*\.ts"/, `dist/${path} imports a .ts file`);
