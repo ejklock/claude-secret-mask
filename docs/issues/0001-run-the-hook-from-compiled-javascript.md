@@ -2,7 +2,7 @@
 type: Issue
 title: Run the hook from compiled JavaScript
 description: The hook runs a compiled dist/hook.js instead of src/hook.ts, which halves its start-up time.
-status: open
+status: closed
 timestamp: 2026-12-02T14:07:17Z
 ---
 
