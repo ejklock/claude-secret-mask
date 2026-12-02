@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
-const HOOK = join(import.meta.dirname, "..", "src", "hook.ts");
+// The shipped build, the file hooks.json runs; build.test.ts proves it matches src.
+const HOOK = join(import.meta.dirname, "..", "dist", "hook.js");
 const MASK = "[MASKED by secret-mask: original value hidden for security]";
 const WITHHELD =
   "[WITHHELD by secret-mask: this output could not be checked, so it was hidden for security]";

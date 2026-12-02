@@ -28,6 +28,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "build": "node scripts/build.ts",
     "test": "node --test",
     "typecheck": "tsc --noEmit"
   },
