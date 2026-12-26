@@ -94,16 +94,21 @@ describe("secret-mask-shim", () => {
       const result = spawnSync("bash", [SHIM], {
         input,
         encoding: "utf8",
+        maxBuffer: MAX_OUTPUT,
         env: { PATH: process.env["PATH"], HOME: tempDir(), XDG_DATA_HOME: data },
       });
-      const node = spawnSync(process.execPath, [join(ROOT, "dist", "hook.js")], { input, encoding: "utf8", env: {} });
+      const node = spawnSync(process.execPath, [join(ROOT, "dist", "hook.js")], { input, encoding: "utf8", env: {}, maxBuffer: MAX_OUTPUT });
       return { result, node: node.stdout };
     }
+
+    const LONG_YAML = withSecret(`"foo: ${"a".repeat(1_000_100)}\\npassword: ${FAKE}"`);
+    const MAX_OUTPUT = 64 * 1024 * 1024;
 
     // The binary reads a lone surrogate as U+FFFD, where Node keeps it and prints it escaped.
     const cases = [
       ["a lone UTF-16 surrogate", LONE_SURROGATE, (node: string) => node.replace("\\ud800", "�")],
       ["200 levels of nesting", DEEP, (node: string) => node],
+      ["a line the binary's regex engine gives up on", LONG_YAML, (node: string) => node],
     ] as const;
     for (const [name, input, expected] of cases) {
       it(`masks an event with ${name}`, () => {

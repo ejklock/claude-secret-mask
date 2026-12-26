@@ -38,6 +38,7 @@ Options not taken:
 - A machine with no binary for its platform, or that cannot download it, keeps masking through Node at the old speed. The shim never blocks or waits on a download, because a PostToolUse hook that fails or times out lets the unmasked result through.
 - The binary reads what Node refuses or cannot reach. It reads a lone UTF-16 surrogate escape as U+FFFD, so a masked answer for such an event prints U+FFFD where Node prints the escape. It reads an event of any nesting depth on a 256 MiB stack; it was checked at 100,000 levels, where Node already fails at 5,000.
 - Remaining gap: an event deep enough to overflow the binary's stack (1,000,000 levels was checked) also overflows Node, and the result passes unmasked. Claude Code builds the `tool_response` structure, and file and command content arrives inside its strings, so that depth is not reachable from content (an inference).
+- Remaining gap: the binary exits with an error when its regex engine gives up on a text, and Node answers. A line that also exhausts Node, from about 8.4 million characters in one quoted string, passes unmasked. Read, Bash and Grep are not expected to return a line that long (an inference).
 - Known difference from the JavaScript, outside the parity corpus: a character outside the Basic Multilingual Plane counts as one in the bounded user and password lengths of the URL rule, where JavaScript counts two.
 
 ## Verification
