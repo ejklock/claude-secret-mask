@@ -2,7 +2,7 @@
 type: Issue
 title: Stop masking ordinary code under key names
 description: The hook leaves ordinary code such as key=len and sort_keys=True visible, and keeps hiding values that can be a secret.
-status: open
+status: closed
 timestamp: 2026-12-26T14:58:19Z
 ---
 
