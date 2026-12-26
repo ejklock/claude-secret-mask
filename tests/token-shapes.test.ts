@@ -110,6 +110,7 @@ describe("hostile input", () => {
     ["many grep rows", () => "x:1:TOKEN=fake-value-one\n".repeat(100_000)],
     ["URL scheme separator repeated", () => "a://a:".repeat(MIB / 6)],
     ["Authorization repeated", () => "Authorization: ".repeat(MIB / 15)],
+    ["one-letter words after key repeated", () => `key=${"A_".repeat(19)}1\n`.repeat(2000)],
     ["quote after a secret name repeated", () => 'password: "'.repeat(MIB / 11)],
   ];
   for (const [title, build] of cases) {

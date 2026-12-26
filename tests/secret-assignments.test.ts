@@ -113,6 +113,133 @@ describe("maskSecretAssignments yaml scalar rule without a file", () => {
   }
 });
 
+describe("maskSecretAssignments over ordinary code", () => {
+  const visible = [
+    "for s in sorted(hits, key=lambda h: h[0]):",
+    "group_key=lambda: 0",
+    "json.dumps(x, sort_keys=True)",
+    "json.dumps(x, sort_keys=sort_keys)",
+    "connect(password=None, token=null)",
+    "f(password=False, secret=true, token=false, salt=nil, pwd_hash_key=undefined)",
+    "sort_keys=by_name",
+    "keys=names",
+    "`key=len`, then",
+    "max(xs, key=len).name",
+    "Use `key=len`.",
+    "def f(password=None)->int:",
+    "\"SELECT 1 WHERE key='section'\"",
+    '{"key":"section","n":1}',
+    "<li key='home'/>",
+    '<li key="home">Home</li>',
+    "f(key='section', n=1)",
+    "f(key='section')[0]",
+    "f(key=None else some more)",
+    "if max(xs, key=len)==x:",
+    "max(xs, key=names[0])",
+    "max(\n  xs,\n  key=len,\n)",
+    `key=${"A".repeat(15)}`,
+    "password: null",
+    "max(xs, key=len)",
+    "sorted(d, key=d.get)",
+    "sorted(d, key=itemgetter(1))",
+    "sorted(d, key=_by_name)",
+    "sorted(d, key=byFirstName)",
+    '{"key":"section"}',
+    "<li key='home-page'>",
+    "key: section",
+    `key=${"a".repeat(15)}`,
+    `key=${"abcdefg.".repeat(4)}abcdefgh`,
+  ];
+  for (const input of visible) {
+    for (const file of [undefined, "/p/x.py"]) {
+      it(`leaves ${input} from ${file ?? "an unknown file"}`, () =>
+        assert.equal(maskSecretAssignments(input, file), input));
+    }
+  }
+
+  const hidden: ReadonlyArray<readonly [string, string]> = [
+    ["key=", "hunter2"],
+    ["key=", "a8F3k9"],
+    ["key=", "a".repeat(16)],
+    ["key=", "A".repeat(16)],
+    ["key=", "abcd-efgh-ijkl-mnop"],
+    ["key=", "ABCD-EFGH-IJKL-MNOP"],
+    ["key=", "XkQzPwVbNm"],
+    ["key=", "aName"],
+    ["key=", "byId"],
+    ["api_key=", "api_key"],
+    ["tls_key=", "tls_key"],
+    ["key=", `${"abcdefg.".repeat(4)}abcdefghi`],
+    ["key=", "ação"],
+    ["sort_keys=", "fake-value-1"],
+    ["password=", "password"],
+    ["password=", "section"],
+    ["token=", "lambda"],
+    ["api_key=", "section"],
+    ["STRIPE_KEY=", "section"],
+    ["KEY=", "section"],
+    ["self.key=", "section"],
+    ["key: ", "hunter2"],
+    ["password: ", "section"],
+  ];
+  for (const [name, value] of hidden) {
+    it(`masks ${value} under ${name}`, () =>
+      assert.equal(maskSecretAssignments(name + value), name + MASK_TEXT));
+  }
+
+  const cutShort: ReadonlyArray<readonly [string, string, string]> = [
+    ["key=", "hunter", "&2x9Q"],
+    ["key=", "hunter", "|2x9Q"],
+    ["key=", "hunter", "<2x9Q"],
+    ["key=", "hunter", "{2x9Q"],
+    ["key=", "hunter", "`2x9Q"],
+    ["key=", "hunter", ";9fj2"],
+    ["key=", "hunter", ",9fj2"],
+    ["key=", "hunter", "'9f2k'"],
+    ["key=", "hunter", '"9f2k"'],
+    ["key=", "hunter", ")9fj2"],
+    ["key=", "hunter", ")!9fj2"],
+    ["key=", "hunter", "),.9fj2"],
+    ["key=", "hunter", "\u00a09fj2"],
+    ["key=", "hunter", ",:9fj2"],
+    ["key=", "hunter", ";(9fj2"],
+    ["key=", "hunter", ",.a9f"],
+    ["key=", "hunter", ";==9f"],
+    ["key=", "hunter", "'->9f"],
+    ["key=", "hunter", `${")".repeat(17)} `],
+    ["key=", "abcd", " efgh ijkl mnop"],
+    ["password=", "null", "&9Zk2"],
+    ["secret=", "true", "|x9Z"],
+    ["sort_keys=", "True", ",9Zk2"],
+  ];
+  for (const [name, value, rest] of cutShort) {
+    it(`masks ${value} under ${name} before ${JSON.stringify(rest)}`, () =>
+      assert.equal(maskSecretAssignments(name + value + rest), name + MASK_TEXT + rest));
+  }
+
+  for (const rest of [".9fj2", "/9fj2", ":9fj2", ",9fj2", ")9fj2", "`9fj2", "9fj2", "'9fj2'", '"$2x9"', "&9fj2", "!9fj2", "\u00a09fj2"]) {
+    it(`masks a quoted word before ${JSON.stringify(rest)}`, () =>
+      assert.equal(maskSecretAssignments(`key='hunter'${rest}`), `key='${MASK_TEXT}'${rest}`));
+  }
+
+  const hiddenQuoted: ReadonlyArray<readonly [string, string]> = [
+    ["key", "two words"],
+    ["key", "hunter2"],
+    ["key", "abcd-efgh-ijkl-mnop"],
+    ["key", "section\\n"],
+    ["password", "None"],
+    ["password", "section"],
+    ["api_key", "api_key"],
+  ];
+  for (const [name, value] of hiddenQuoted) {
+    it(`masks the quoted ${value} under ${name}`, () =>
+      assert.equal(
+        maskSecretAssignments(`{"${name}": "${value}"}`),
+        `{"${name}": "${MASK_TEXT}"}`,
+      ));
+  }
+});
+
 describe("maskSecretAssignments by file", () => {
   const yamlLine = "password: hunter2-fake";
   for (const file of ["/p/app.ts", "/p/types.d.ts", "/p/A.TS", "/p/x.py", "/p/x.jsx"]) {

@@ -132,6 +132,31 @@ function grep(path: string | undefined, content: string, mode = "content") {
   };
 }
 
+const CODE_TEXT = [
+  "sorted(hits, key=lambda h: h[0])",
+  "group_key=lambda: 0",
+  "json.dumps(x, sort_keys=True, tls_key=tls_key, password=None)",
+  "max(xs, key=len), sorted(d, key=itemgetter(1)), sorted(d, key=d.get)",
+  '{"key":"section","keys":"two words","api_key":"section","password":"None"}',
+  "key: section",
+  "password: null",
+  "password: section",
+  "key=hunter2 password=password token=lambda KEY=section",
+  `key=${rep("a", 15)} key=${rep("a", 16)}`,
+  `key=${rep("abcdefg.", 4)}abcdefgh key=${rep("abcdefg.", 4)}abcdefghi`,
+  "key=hunter&2x key=hunter|2x key=hunter<2x key=hunter{2x key=hunter`2x key=hunter;2x key=hunter,2x",
+  "key=hunter'2x' key=hunter\"2x\" key=hunter)2x key=hunter)!2x key=hunter),.2x key=hunter\u00a02x key=hunter\u00852x",
+  "key=len).a key=len):b key=len)==c key=len)!=d key=len)->e key=names[0] `key=len` key=len\t key=len\r",
+  "key=hunter,:2x key=hunter;(2x key=hunter,.a2 key=hunter;==2 key=hunter'->2 `key=len`. key=len)->int key=len}:",
+  "key='hunter'2x key='hunter''2x' key='hunter'\"$2x\" \"a key='section'\" key='home'/> key=\"section\".x",
+  `key=A_B_C_D key=ABC_DEF key=len${rep(")", 16)} key=len${rep(")", 17)} key=A_B_1`,
+  "key=abcd efgh ijkl mnop key=abcd-efgh-ijkl-mnop key=abcd efgh ijkl mnopq",
+  "password=null&9 api_key=api_key tls_key=tls_key keys=names sort_keys=by_name",
+  `key=hunter${rep(")", 50)}2x key=len${rep(")", 50)}`,
+  "key='hunter'.9 key='hunter'/9 key='hunter':9 key='hunter',9 key='hunter')9 key='hunter'>9 key='hunter'`9 key='hunter'.x",
+  "key=byId key=aName key=XkQzPwVbNm key=byNameAsc key=None else some more key=abcd else some more",
+  "key=byFirstName key=getURL key=_x_ key=ação key=a\u2028b",
+].join("\n");
 const ENV_TEXT = ENV_LINES.join("\n");
 const ALL_TEXT = [...TOKENS, ...ASSIGNMENTS, ...PROSE].join("\n");
 
@@ -175,6 +200,21 @@ export const CASES: readonly ParityCase[] = [
   },
   { name: "numbers and property order", input: { tool_name: "Bash", tool_input: { command: "x" }, tool_response: JSON.parse('{"z":1.50,"10":1e2,"2":-0,"a":[1e400,0.1],"stdout":"password=fake-num-1"}') } },
   { name: "control characters and separators", input: bash("echo", "a\u0001\b\f\t  password=fake-ctl-1\u007f") },
+  { name: "Read of ordinary code", input: read("/p/x.py", CODE_TEXT) },
+  { name: "Read of code in a text file", input: read("/p/notes.txt", CODE_TEXT) },
+  { name: "Bash with ordinary code", input: bash("rg key", CODE_TEXT) },
+  { name: "Grep rows of ordinary code", input: grep("/p", `x.py:1:${CODE_TEXT.split("\n").join("\nx.py:1:")}`) },
+  {
+    name: "a secret after a very long run of closing marks",
+    input: bash("echo", `foo=abc${rep(")", 1_000_100)}x\npassword=hunter2-fake`),
+  },
+  ...[
+    ["unquoted", `foo=${rep("a", 1_000_100)}\npassword=hunter2-fake`],
+    ["secret", `password=${rep("a", 1_000_100)}\npassword=hunter2-fake`],
+    ["quoted", `"content": "${rep("a", 1_000_100)}"\n"password": "hunter2-fake"`],
+    ["unterminated quoted", `content="${rep("a", 1_000_100)}\n"password": "hunter2-fake"`],
+    ["quoted key", `key="${rep("a", 1_000_100)}"\npassword=hunter2-fake`],
+  ].map(([kind, text]) => ({ name: `a secret after a very long ${kind} value`, input: bash("echo", text ?? "") })),
   { name: "not JSON", input: "not json" },
   { name: "a JSON array", input: "[]" },
   { name: "JSON null", input: "null" },

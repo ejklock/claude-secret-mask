@@ -8,7 +8,7 @@ use fancy_regex::{Captures, Regex, RegexBuilder};
 /// # Panics
 /// When the pattern does not compile: the patterns are constants, so a test catches it.
 pub(crate) fn fancy(pattern: &str) -> Regex {
-    // JavaScript sets no backtracking limit, so a match it finds is never given up here.
+    // JavaScript sets no backtracking limit. The engine's stack stays limited; see `replace_fancy`.
     RegexBuilder::new(pattern)
         .backtrack_limit(usize::MAX)
         .build()
@@ -16,6 +16,10 @@ pub(crate) fn fancy(pattern: &str) -> Regex {
 }
 
 /// Replaces each match with what `replace` returns for it; `None` keeps the match as it was.
+///
+/// # Panics
+/// When the engine gives up on the text, which it does past 1,000,000 stack entries. The text
+/// after that point is not masked, so the process must fail and let the Node build answer.
 pub(crate) fn replace_fancy(
     regex: &Regex,
     text: &str,
@@ -23,7 +27,8 @@ pub(crate) fn replace_fancy(
 ) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
-    for caps in regex.captures_iter(text).map_while(Result::ok) {
+    for found in regex.captures_iter(text) {
+        let caps = found.unwrap_or_else(|error| panic!("the regex engine gave up: {error}"));
         let Some(whole) = caps.get(0) else {
             continue;
         };
@@ -36,4 +41,16 @@ pub(crate) fn replace_fancy(
     }
     out.push_str(&text[last..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::secret_assignments::mask_secret_assignments;
+
+    #[test]
+    #[should_panic(expected = "the regex engine gave up")]
+    fn a_text_the_engine_gives_up_on_is_never_returned_unmasked() {
+        let text = format!("foo: {}\npassword: hunter2-fake", "a".repeat(1_000_100));
+        drop(mask_secret_assignments(&text, None));
+    }
 }

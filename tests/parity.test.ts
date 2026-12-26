@@ -16,7 +16,7 @@ type Outcome = { readonly status: number | null; readonly stdout: string; readon
 
 function outcome(command: string, args: readonly string[], stdin: string | Buffer, env: NodeJS.ProcessEnv): Outcome {
   const input = typeof stdin === "string" ? Buffer.from(stdin, "utf8") : stdin;
-  const result = spawnSync(command, args, { input, env });
+  const result = spawnSync(command, args, { input, env, maxBuffer: 64 * 1024 * 1024 });
   return {
     status: result.status,
     stdout: result.stdout.toString("latin1"),
