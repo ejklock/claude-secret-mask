@@ -132,14 +132,14 @@ checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "secret-mask"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "secret-mask-core",
 ]
 
 [[package]]
 name = "secret-mask-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fancy-regex",
  "regex",
